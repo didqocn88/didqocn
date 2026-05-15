@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>치매 예방 미로 훈련</title>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;900&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #f7f7f5; font-family: 'Noto Sans KR', sans-serif; color: #1a1a1a; }
+    #app { display: flex; flex-direction: column; align-items: center; padding: 20px 16px 48px; min-height: 100vh; }
+    .sbtn { cursor: pointer; border-radius: 12px; font-family: 'Noto Sans KR', sans-serif; font-weight: 700; border: 2.5px solid #ccc; background: #fff; color: #555; transition: all .15s; }
+    .sbtn.on { color: #fff; border-color: transparent; box-shadow: 0 2px 12px rgba(0,0,0,.18); }
+    .sbtn:hover { transform: scale(1.04); }
+    .dbtn { cursor: pointer; border-radius: 16px; border: 3px solid #d0d0d0; background: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 3px 10px rgba(0,0,0,.10); transition: all .12s; user-select: none; -webkit-tap-highlight-color: transparent; }
+    .dbtn:active { transform: scale(.9); background: #e8e8e8; }
+    .abtn { cursor: pointer; border: none; border-radius: 14px; font-family: 'Noto Sans KR', sans-serif; font-weight: 700; transition: all .13s; }
+    .abtn:hover { opacity: .88; transform: scale(1.03); }
+    .fsbtn { cursor: pointer; border-radius: 10px; font-family: 'Noto Sans KR', sans-serif; font-weight: 700; border: 2px solid #ccc; background: #fff; color: #555; transition: all .15s; }
+    .fsbtn.on { background: #455a64; color: #fff; border-color: #455a64; }
+    .fsbtn:hover { transform: scale(1.04); }
+  </style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+// ── State ──────────────────────────────────────────────────────────────────
+const STAGES = [
+  { id:1, cols:5, rows:5, goals:1, color:"#2e7d32", label:"1단계", desc:"길이 보여요 · 천천히 이동해 보세요", goalHide:false, orderHide:false, hideDelay:null },
+  { id:2, cols:7, rows:7, goals:1, color:"#1565c0", label:"2단계", desc:"갈림길이 생겼어요 · 방향을 잘 살펴보세요", goalHide:false, orderHide:false, hideDelay:null },
+  { id:3, cols:7, rows:7, goals:1, color:"#e65100", label:"3단계", desc:"목적지 위치를 3초 후 숨겨요 · 위치를 기억하세요!", goalHide:true, orderHide:false, hideDelay:3000 },
+  { id:4, cols:9, rows:9, goals:3, color:"#6a1e9a", label:"4단계", desc:"목적지 순서를 3초 후 숨겨요 · 순서를 기억하세요!", goalHide:false, orderHide:true, hideDelay:3000 },
+  { id:5, cols:9, rows:9, goals:3, color:"#b71c1c", label:"5단계", desc:"위치와 순서를 모두 3초 후 숨겨요!", goalHide:true, orderHide:true, hideDelay:3000 },
+];
+const GOAL_LABELS = ["약국","병원","집"];
+const GOAL_ICONS  = ["💊","🏥","🏠"];
+const GOAL_COLORS = ["#1565c0","#c62828","#2e7d32"];
+const FONT_SIZES  = [{label:"작게",scale:0.85},{label:"보통",scale:1.0},{label:"크게",scale:1.2}];
+const CELL_SIZES  = [54,46,46,40,40];
+
+let state = {
+  stageIdx: 0, maze: null, player: {r:0,c:0}, playerDir:"E",
+  goals: [], currentGoal: 0, trail: new Set(), status:"playing", moves: 0,
+  memHidden: false, memCountdown: null,
+  fontSizeIdx: 1, hintPath: null, hintUsed: false, hintCountdown: null,
+};
+let memTimer=null, memTick=null, hintTick=null;
+
+// ── Maze generation ────────────────────────────────────────────────────────
+function generateMaze(cols, rows) {
+  const cells = Array.from({length:rows},(_,r)=>Array.from({length:cols},(_,c)=>({r,c,walls:{N:true,S:true,E:true,W:true},visited:false})));
+  const stack=[], start=cells[0][0];
+  start.visited=true; stack.push(start);
+  const dirs=[{d:"N",dr:-1,dc:0,opp:"S"},{d:"S",dr:1,dc:0,opp:"N"},{d:"E",dr:0,dc:1,opp:"W"},{d:"W",dr:0,dc:-1,opp:"E"}];
+  while(stack.length){
+    const cur=stack[stack.length-1];
+    const nb=dirs.map(({d,dr,dc,opp})=>{const nr=cur.r+dr,nc=cur.c+dc;if(nr>=0&&nr<rows&&nc>=0&&nc<cols&&!cells[nr][nc].visited)return{cell:cells[nr][nc],d,opp};return null;}).filter(Boolean);
+    if(!nb.length){stack.pop();continue;}
+    const {cell,d,opp}=nb[Math.floor(Math.random()*nb.length)];
+    cur.walls[d]=false;cell.walls[opp]=false;cell.visited=true;stack.push(cell);
+  }
+  return cells;
+}
+
+function findPath(maze,from,to){
+  if(!maze||!to)return[];
+  const rows=maze.length,cols=maze[0].length;
+  const queue=[[from]],visited=new Set([`${from.r},${from.c}`]);
+  const dirMap={N:[-1,0],S:[1,0],E:[0,1],W:[0,-1]};
+  while(queue.length){
+    const path=queue.shift(),cur=path[path.length-1];
+    if(cur.r===to.r&&cur.c===to.c)return path;
+    for(const[dir,[dr,dc]]of Object.entries(dirMap)){
+      if(maze[cur.r][cur.c].walls[dir])continue;
+      const nr=cur.r+dr,nc=cur.c+dc,key=`${nr},${nc}`;
+      if(!visited.has(key)&&nr>=0&&nr<rows&&nc>=0&&nc<cols){visited.add(key);queue.push([...path,{r:nr,c:nc}]);}
+    }
+  }
+  return[];
+}
+
+function placeGoals(rows,cols,count){
+  if(count===1){
+    const cands=[];
+    for(let r=0;r<rows;r++)for(let c=0;c<cols;c++)if(r+c>2)cands.push({r,c});
+    cands.sort((a,b)=>(b.r+b.c)-(a.r+a.c));
+    const topN=cands.slice(0,Math.max(1,Math.floor(cands.length*0.3)));
+    return[topN[Math.floor(Math.random()*topN.length)]];
+  }
+  const zones=[(r,c)=>r<Math.floor(rows*0.4)&&c>Math.floor(cols*0.55),(r,c)=>r>Math.floor(rows*0.55)&&c<Math.floor(cols*0.4),(r,c)=>r>Math.floor(rows*0.6)&&c>Math.floor(cols*0.6)];
+  const used=new Set(["0,0"]),results=[];
+  for(let i=0;i<count;i++){
+    let cands=[];
+    for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){if(!used.has(`${r},${c}`)&&zones[i](r,c))cands.push({r,c});}
+    if(!cands.length)for(let r=0;r<rows;r++)for(let c=0;c<cols;c++)if(!used.has(`${r},${c}`))cands.push({r,c});
+    const pick=cands[Math.floor(Math.random()*Math.min(4,cands.length))];
+    results.push(pick);used.add(`${pick.r},${pick.c}`);
+  }
+  return results;
+}
+
+// ── Init ───────────────────────────────────────────────────────────────────
+function initStage(s){
+  clearTimeout(memTimer);clearInterval(memTick);clearInterval(hintTick);
+  const m=generateMaze(s.cols,s.rows);
+  state.maze=m; state.player={r:0,c:0}; state.playerDir="E";
+  state.trail=new Set(["0,0"]); state.moves=0; state.status="playing";
+  state.currentGoal=0; state.goals=placeGoals(s.rows,s.cols,s.goals);
+  state.memHidden=false; state.memCountdown=s.hideDelay?Math.floor(s.hideDelay/1000):null;
+  state.hintPath=null; state.hintUsed=false; state.hintCountdown=null;
+
+  if(s.hideDelay){
+    memTimer=setTimeout(()=>{state.memHidden=true;state.memCountdown=null;render();},s.hideDelay);
+    memTick=setInterval(()=>{if(state.memCountdown!=null&&state.memCountdown>1){state.memCountdown--;render();}},1000);
+  }
+  render();
+}
+
+// ── Move ───────────────────────────────────────────────────────────────────
+function move(dir){
+  if(!state.maze||state.status!=="playing")return;
+  state.playerDir=dir;
+  const cell=state.maze[state.player.r][state.player.c];
+  if(cell.walls[dir]){render();return;}
+  const[dr,dc]={N:[-1,0],S:[1,0],E:[0,1],W:[0,-1]}[dir];
+  const nr=state.player.r+dr,nc=state.player.c+dc;
+  state.player={r:nr,c:nc}; state.moves++;
+  state.trail.add(`${nr},${nc}`);
+  if(state.hintPath){state.hintPath=null;clearInterval(hintTick);state.hintCountdown=null;}
+  const goal=state.goals[state.currentGoal];
+  if(goal&&nr===goal.r&&nc===goal.c){
+    if(state.currentGoal+1>=state.goals.length)state.status="won";
+    else state.currentGoal++;
+  }
+  render();
+}
+
+// ── Hint ───────────────────────────────────────────────────────────────────
+function showHint(){
+  if(state.hintUsed||!state.maze)return;
+  const goal=state.goals[state.currentGoal];if(!goal)return;
+  const path=findPath(state.maze,state.player,goal);
+  state.hintPath=new Set(path.map(p=>`${p.r},${p.c}`));
+  state.hintUsed=true; state.hintCountdown=3;
+  clearInterval(hintTick);
+  hintTick=setInterval(()=>{
+    state.hintCountdown--;
+    if(state.hintCountdown<=0){clearInterval(hintTick);state.hintPath=null;state.hintCountdown=null;}
+    render();
+  },1000);
+  render();
+}
+
+// ── Keyboard ───────────────────────────────────────────────────────────────
+document.addEventListener("keydown",e=>{
+  if(state.status!=="playing")return;
+  const map={ArrowUp:"N",ArrowDown:"S",ArrowLeft:"W",ArrowRight:"E",w:"N",s:"S",a:"W",d:"E"};
+  const dir=map[e.key];if(!dir)return;
+  e.preventDefault();move(dir);
+});
+
+// ── SVG helpers ────────────────────────────────────────────────────────────
+function playerArrowSVG(x,y,cs,dir){
+  const cx=x+cs/2,cy=y+cs/2,r=cs*0.36;
+  const angle={N:-90,S:90,E:0,W:180}[dir]??0;
+  const tip=r,base=r*0.52,hw=r*0.44;
+  return `<g transform="translate(${cx},${cy}) rotate(${angle})">
+    <circle r="${r*1.1}" fill="#1976d2" opacity="0.15"/>
+    <polygon points="${tip},0 ${-base},${hw} ${-base*0.45},0 ${-base},${-hw}" fill="#1565c0"/>
+    <circle r="${r*0.25}" fill="#fff" cx="${-base*0.1}" cy="0"/>
+  </g>`;
+}
+
+// ── Render ─────────────────────────────────────────────────────────────────
+function render(){
+  const s=STAGES[state.stageIdx];
+  const fs=FONT_SIZES[state.fontSizeIdx].scale;
+  const sc=s.color;
+  const CS=CELL_SIZES[s.id-1];
+  const {maze,player,playerDir,goals,currentGoal,trail,status,moves,memHidden,memCountdown,hintPath,hintUsed,hintCountdown}=state;
+
+  if(!maze){document.getElementById('app').innerHTML='<div style="padding:40px;font-size:24px">불러오는 중...</div>';return;}
+
+  const rows=maze.length,cols=maze[0].length;
+  const W=cols*CS+2,H=rows*CS+2;
+
+  // Maze SVG cells
+  let cells='';
+  for(let r=0;r<rows;r++){
+    for(let c=0;c<cols;c++){
+      const cell=maze[r][c],x=c*CS+1,y=r*CS+1;
+      const isPlayer=r===player.r&&c===player.c;
+      const isTrail=trail.has(`${r},${c}`)&&!isPlayer;
+      const isHint=hintPath&&hintPath.has(`${r},${c}`)&&!isPlayer;
+      const goalIdx=goals.findIndex(g=>g.r===r&&g.c===c);
+      const isPast=goalIdx>=0&&goalIdx<currentGoal;
+      const isGoalCell=goalIdx>=0&&!isPast;
+      const isCurrent=goalIdx===currentGoal;
+      let showIcon=false,showQ=false;
+      if(isGoalCell){
+        if(!memHidden)showIcon=true;
+        else if(!s.goalHide&&s.orderHide)showQ=true;
+      }
+      const bg=isHint?"#fff9c4":isTrail?"#ddeeff":"#fff";
+      cells+=`<rect x="${x}" y="${y}" width="${CS}" height="${CS}" fill="${bg}"/>`;
+      if(isTrail&&!isHint)cells+=`<circle cx="${x+CS/2}" cy="${y+CS/2}" r="${CS*0.09}" fill="#90caf9"/>`;
+      if(isHint)cells+=`<circle cx="${x+CS/2}" cy="${y+CS/2}" r="${CS*0.18}" fill="#ffca28" opacity="0.7"/>`;
+      if(showIcon){
+        const gc=GOAL_COLORS[goalIdx]??sc;
+        const flt=isCurrent?`filter:drop-shadow(0 0 6px ${gc})`:"";
+        cells+=`<text x="${x+CS/2}" y="${y+CS/2+CS*0.19}" text-anchor="middle" font-size="${CS*0.52}" style="${flt}">${GOAL_ICONS[goalIdx]??'⭐'}</text>`;
+      }
+      if(showQ){
+        const gc=GOAL_COLORS[goalIdx];
+        cells+=`<rect x="${x+CS*0.15}" y="${y+CS*0.15}" width="${CS*0.7}" height="${CS*0.7}" rx="6" fill="${isCurrent?gc+'22':'#f5f5f5'}" stroke="${isCurrent?gc:'#ccc'}" stroke-width="2"/>`;
+        cells+=`<text x="${x+CS/2}" y="${y+CS/2+CS*0.22}" text-anchor="middle" font-size="${CS*0.46}" font-weight="900" fill="${isCurrent?gc:'#bbb'}">?</text>`;
+      }
+      if(cell.walls.N)cells+=`<line x1="${x}" y1="${y}" x2="${x+CS}" y2="${y}" stroke="#2a2a2a" stroke-width="2.2" stroke-linecap="square"/>`;
+      if(cell.walls.S)cells+=`<line x1="${x}" y1="${y+CS}" x2="${x+CS}" y2="${y+CS}" stroke="#2a2a2a" stroke-width="2.2" stroke-linecap="square"/>`;
+      if(cell.walls.W)cells+=`<line x1="${x}" y1="${y}" x2="${x}" y2="${y+CS}" stroke="#2a2a2a" stroke-width="2.2" stroke-linecap="square"/>`;
+      if(cell.walls.E)cells+=`<line x1="${x+CS}" y1="${y}" x2="${x+CS}" y2="${y+CS}" stroke="#2a2a2a" stroke-width="2.2" stroke-linecap="square"/>`;
+    }
+  }
+  cells+=playerArrowSVG(player.c*CS+1,player.r*CS+1,CS,playerDir);
+
+  // Won overlay
+  const wonOverlay=status==="won"?`
+    <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(255,255,255,.93);border-radius:12px;gap:16px;">
+      <div style="font-size:${Math.round(70*fs)}px">🎉</div>
+      <div style="font-size:${Math.round(30*fs)}px;font-weight:900;color:#2e7d32;text-align:center">정말 잘 하셨어요!</div>
+      <div style="font-size:${Math.round(20*fs)}px;color:#555;font-weight:700">이동 횟수: ${moves}번</div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center">
+        <button class="abtn" onclick="initStage(STAGES[state.stageIdx])" style="background:#eee;color:#333;padding:${Math.round(13*fs)}px ${Math.round(28*fs)}px;font-size:${Math.round(20*fs)}px">🔄 다시하기</button>
+        ${state.stageIdx<STAGES.length-1?`<button class="abtn" onclick="setStage(${state.stageIdx+1})" style="background:${sc};color:#fff;padding:${Math.round(13*fs)}px ${Math.round(28*fs)}px;font-size:${Math.round(20*fs)}px">다음 단계 →</button>`:''}
+      </div>
+    </div>`:''
+
+  // Order panel
+  let orderPanel='';
+  if(s.goals>1){
+    if(s.orderHide&&memHidden){
+      orderPanel=`<div style="font-size:${Math.round(19*fs)}px;color:#b71c1c;font-weight:900">기억을 떠올리며 찾아가세요!</div>`;
+    } else {
+      const chips=GOAL_LABELS.slice(0,s.goals).map((label,i)=>{
+        const done=i<currentGoal,active=i===currentGoal;
+        const bg=done?"#e8f5e9":active?GOAL_COLORS[i]:"#f0f0f0";
+        const color=done?"#388e3c":active?"#fff":"#aaa";
+        const border=active?`2.5px solid ${GOAL_COLORS[i]}`:"2.5px solid transparent";
+        const shadow=active?`0 2px 10px ${GOAL_COLORS[i]}55`:"none";
+        return `<div style="display:flex;align-items:center;gap:5px;padding:${Math.round(6*fs)}px ${Math.round(14*fs)}px;border-radius:30px;background:${bg};color:${color};font-weight:900;font-size:${Math.round(17*fs)}px;border:${border};box-shadow:${shadow};transition:all .3s">${done?'✅':GOAL_ICONS[i]} ${label}</div>`;
+      }).join('');
+      orderPanel=`<div style="font-size:${Math.round(15*fs)}px;color:#555;font-weight:700;margin-bottom:6px">이동 순서:</div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${chips}</div>`;
+    }
+  }
+
+  // Countdown / hidden banners
+  const countdownBanner=memCountdown!=null?`<div style="margin-top:12px;padding:10px 14px;border-radius:12px;background:#fff8e1;border:2.5px solid #f9a825;font-size:${Math.round(18*fs)}px;font-weight:900;color:#e65100">👀 ${memCountdown}초 후 숨겨져요! 잘 기억하세요!</div>`:'';
+  const hiddenBanner=memHidden?`<div style="margin-top:12px;padding:10px 14px;border-radius:12px;background:#fce4ec;border:2.5px solid #c62828;font-size:${Math.round(18*fs)}px;font-weight:900;color:#b71c1c">기억을 떠올리며 찾아가세요!</div>`:'';
+
+  // Stage tabs
+  const tabs=STAGES.map((st,i)=>`<button class="sbtn${i===state.stageIdx?' on':''}" style="${i===state.stageIdx?`background:${st.color};font-size:${Math.round(18*fs)}px;padding:${Math.round(11*fs)}px ${Math.round(20*fs)}px;min-width:${Math.round(82*fs)}px`:`font-size:${Math.round(18*fs)}px;padding:${Math.round(11*fs)}px ${Math.round(20*fs)}px;min-width:${Math.round(82*fs)}px`}" onclick="setStage(${i})">${st.label}</button>`).join('');
+
+  // Font size buttons
+  const fsBtns=FONT_SIZES.map((f,i)=>`<button class="fsbtn${i===state.fontSizeIdx?' on':''}" style="font-size:${Math.round(13*fs)}px;padding:${Math.round(6*fs)}px ${Math.round(12*fs)}px" onclick="setFontSize(${i})">${f.label}</button>`).join('');
+
+  // Hint button
+  const hintLabel=hintUsed?(hintCountdown?`💡 힌트 표시 중 (${hintCountdown}초)`:"💡 힌트 사용됨"):"💡 길 힌트 (1회)";
+  const hintBg=hintUsed?"#e0e0e0":"#ff8f00",hintColor=hintUsed?"#aaa":"#fff";
+
+  // D-pad center size
+  const dcs=Math.round(78*fs);
+
+  document.getElementById('app').innerHTML=`
+    <!-- Toolbar -->
+    <div style="width:100%;max-width:560px;display:flex;justify-content:flex-start;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+      <span style="font-size:${Math.round(14*fs)}px;color:#888;font-weight:700;margin-right:2px">글씨:</span>
+      ${fsBtns}
+    </div>
+
+    <div style="font-size:${Math.round(30*fs)}px;font-weight:900;margin-bottom:4px;text-align:center">치매 예방 미로 훈련</div>
+    <div style="font-size:${Math.round(18*fs)}px;color:#666;margin-bottom:18px;text-align:center">단계를 골라서 목적지까지 이동하세요</div>
+
+    <!-- Stage tabs -->
+    <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-bottom:16px">${tabs}</div>
+
+    <!-- Info card -->
+    <div style="width:100%;max-width:520px;background:#fff;border-radius:18px;border:3px solid ${sc};padding:16px 20px;margin-bottom:14px;box-shadow:0 2px 14px rgba(0,0,0,.07)">
+      <div style="font-size:${Math.round(24*fs)}px;font-weight:900;color:${sc};margin-bottom:5px">${s.label}</div>
+      <div style="font-size:${Math.round(17*fs)}px;color:#333;font-weight:700;line-height:1.45">${s.desc}</div>
+      ${s.goals>1?`<div style="margin-top:12px">${orderPanel}</div>`:''}
+      ${countdownBanner}
+      ${hiddenBanner}
+      <div style="margin-top:10px;font-size:${Math.round(17*fs)}px;color:#777;font-weight:700">이동 횟수: <span style="color:${sc};font-size:${Math.round(22*fs)}px;font-weight:900">${moves}</span>번</div>
+    </div>
+
+    <!-- Action buttons -->
+    <div style="display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap;justify-content:center">
+      <button onclick="showHint()" ${hintUsed||status!=="playing"?"disabled":""} style="cursor:${hintUsed?'default':'pointer'};border:none;border-radius:14px;font-family:'Noto Sans KR',sans-serif;font-weight:700;font-size:${Math.round(18*fs)}px;padding:${Math.round(11*fs)}px ${Math.round(22*fs)}px;background:${hintBg};color:${hintColor};transition:all .13s;opacity:${status!=="playing"?0.5:1}">${hintLabel}</button>
+      <button onclick="initStage(STAGES[state.stageIdx])" style="cursor:pointer;border:none;border-radius:14px;font-family:'Noto Sans KR',sans-serif;font-weight:700;font-size:${Math.round(18*fs)}px;padding:${Math.round(11*fs)}px ${Math.round(22*fs)}px;background:#546e7a;color:#fff;transition:all .13s">🗺️ 맵 새로고침</button>
+    </div>
+
+    <!-- Maze -->
+    <div style="position:relative">
+      <svg width="${W}" height="${H}" style="display:block;background:#fff;border:3px solid ${sc};border-radius:12px;box-shadow:0 4px 28px rgba(0,0,0,.09)">
+        ${cells}
+      </svg>
+      ${wonOverlay}
+    </div>
+
+    <!-- D-pad -->
+    <div style="margin-top:22px;display:flex;flex-direction:column;align-items:center;gap:8px">
+      <button class="dbtn" style="width:${dcs}px;height:${dcs}px;font-size:${Math.round(34*fs)}px" onclick="move('N')">⬆️</button>
+      <div style="display:flex;gap:8px">
+        <button class="dbtn" style="width:${dcs}px;height:${dcs}px;font-size:${Math.round(34*fs)}px" onclick="move('W')">⬅️</button>
+        <div style="width:${dcs}px;height:${dcs}px;display:flex;align-items:center;justify-content:center;background:#f0f0f0;border-radius:16px"><div style="width:22px;height:22px;border-radius:50%;background:#ccc"></div></div>
+        <button class="dbtn" style="width:${dcs}px;height:${dcs}px;font-size:${Math.round(34*fs)}px" onclick="move('E')">➡️</button>
+      </div>
+      <button class="dbtn" style="width:${dcs}px;height:${dcs}px;font-size:${Math.round(34*fs)}px" onclick="move('S')">⬇️</button>
+    </div>
+
+    <div style="margin-top:14px;font-size:${Math.round(16*fs)}px;color:#aaa;text-align:center">키보드 방향키로도 이동할 수 있어요</div>
+  `;
+}
+
+function setStage(i){ state.stageIdx=i; initStage(STAGES[i]); }
+function setFontSize(i){ state.fontSizeIdx=i; render(); }
+
+initStage(STAGES[0]);
+</script>
+</body>
+</html>
